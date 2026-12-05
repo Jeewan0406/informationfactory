@@ -35,9 +35,9 @@ You need two GitHub repositories:
 
 ### Turn on GitHub Pages for the website
 
-1. Push this code to the `main` branch of the website repository.
-2. In the repository, open **Settings → Pages**, and under **Build and deployment → Source** choose **GitHub Actions**.
-3. The included workflow (`.github/workflows/deploy.yml`) builds and publishes the site on every push. The address will be `https://<your-username>.github.io/<repository-name>/`.
+1. Publish the built site to the `gh-pages` branch: `npm run deploy` (this builds the site and pushes the finished files).
+2. In the repository, open **Settings → Pages**. Under **Build and deployment → Source** choose **Deploy from a branch**, then pick **gh-pages** and **/ (root)**, and save.
+3. After a minute or two the site is at `https://<your-username>.github.io/<repository-name>/`. Run `npm run deploy` again after any code change.
 
 ### Create an access token for the vault
 
