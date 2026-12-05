@@ -417,3 +417,13 @@ mark { background: #fff1a8; color: inherit; border-radius: 2px; padding: 0 1px; 
 .auth-form p.small { font-size: 12.5px; margin: 0 0 8px; }
 .auth-form .help .field { margin-top: 10px; }
 .auth-form .help .btn.wide { margin-top: 10px; }
+
+/* one-click GitHub steps */
+.gh-steps { display: grid; gap: 8px; margin: 0 0 16px; padding: 12px 14px; border: 1px solid #c8d6fb; border-radius: 12px; background: linear-gradient(180deg, #f6f9ff, #fff); }
+.gh-steps .gh-steps-title { margin: 0; font-size: 13px; font-weight: 600; color: var(--text-2); }
+.gh-steps .muted.small { margin: 2px 0 0; font-size: 12.5px; line-height: 1.5; }
+.gh-steps .help { margin: 0; }
+a.btn { text-decoration: none; }
+.btn.gh-step { justify-content: flex-start; height: 40px; white-space: normal; text-align: left; }
+.btn.gh-step .ic { color: var(--brand); }
+.gh-form .gh-steps { margin-top: 4px; }

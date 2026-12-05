@@ -62,15 +62,39 @@ function friendly(err, cfg) {
   return err.message;
 }
 
-const tokenHelp = () =>
-  h('details', { class: 'help' },
-    h('summary', {}, 'Where do I get the access key?'),
-    h('ol', {},
-      h('li', {}, 'On github.com, open ', h('strong', {}, 'Settings → Developer settings → Personal access tokens → Fine-grained tokens'), ' and press ', h('strong', {}, 'Generate new token'), '.'),
-      h('li', {}, 'Under repository access choose ', h('strong', {}, 'Only select repositories'), ' and pick your private notes repository (for example ', h('code', {}, 'jif-vault'), ').'),
-      h('li', {}, 'Under permissions give ', h('strong', {}, 'Contents: Read and write'), '. Nothing else is needed.'),
-      h('li', {}, 'Copy the key and paste it here. It is stored encrypted and only ever sent to api.github.com.')),
-    h('p', { class: 'muted' }, 'First time? Create the notes repository on github.com first and set it to Private. Easier on a new phone: open Settings → Security on a device you already use and scan the sign-in code.'));
+// GitHub's own forms, opened already filled in. GitHub supports these address settings for
+// new repositories (name, visibility, owner) and for new fine-grained access keys (name, description,
+// expiry in days, permissions). The repository itself still has to be picked on GitHub's page.
+const repoFormUrl = (repo) => 'https://github.com/new?' + new URLSearchParams({ name: repo || 'jif-vault', visibility: 'private', owner: '@me' });
+const KEY_FORM_URL = 'https://github.com/settings/personal-access-tokens/new?' + new URLSearchParams({
+  name: 'Jeewan Information Factory',
+  description: 'Saves encrypted notes for Jeewan Information Factory',
+  expires_in: '366',
+  contents: 'write',
+});
+
+function githubSteps(getRepo, title) {
+  const out = (cls, ic, label, href) => h('a', { class: 'btn wide gh-step ' + cls, href, target: '_blank', rel: 'noopener noreferrer', html: icon(ic) }, h('span', {}, label));
+  const repoLink = out('gh-repo', 'github', '1. Create my notes repository ↗', repoFormUrl(getRepo()));
+  const keyLink = out('gh-key', 'key', '2. Get my access key ↗', KEY_FORM_URL);
+  const name = () => h('code', { class: 'repo-name' }, getRepo() || 'jif-vault');
+  const box = h('div', { class: 'gh-steps' },
+    h('p', { class: 'gh-steps-title' }, title),
+    repoLink,
+    keyLink,
+    h('p', { class: 'muted small' }, 'On the key page, under ', h('strong', {}, 'Repository access'), ' choose ', h('strong', {}, 'Only select repositories'), ' and pick ', name(), '. Then press ', h('strong', {}, 'Generate token'), ', copy the key and paste it into ', h('strong', {}, 'GitHub access key'), '. The key works for 366 days.'),
+    h('details', { class: 'help' },
+      h('summary', {}, 'The buttons did not work? Do it by hand'),
+      h('ol', {},
+        h('li', {}, 'On github.com, click ', h('strong', {}, '+'), ' (top right), then ', h('strong', {}, 'New repository'), '. Name it ', name(), ', choose ', h('strong', {}, 'Private'), ' and click ', h('strong', {}, 'Create repository'), '.'),
+        h('li', {}, 'Click your profile picture, then ', h('strong', {}, 'Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token'), '.'),
+        h('li', {}, 'Under ', h('strong', {}, 'Repository access'), ' choose ', h('strong', {}, 'Only select repositories'), ' and pick ', name(), '. Under ', h('strong', {}, 'Permissions'), ' set ', h('strong', {}, 'Contents'), ' to ', h('strong', {}, 'Read and write'), '. Click ', h('strong', {}, 'Generate token'), '.'))));
+  box.update = () => {
+    repoLink.href = repoFormUrl(getRepo());
+    box.querySelectorAll('.repo-name').forEach((c) => (c.textContent = getRepo() || 'jif-vault'));
+  };
+  return box;
+}
 
 // ---------------------------------------------------------------- new device: log in (or set up the first time)
 export function showStart(onReady, link = null) {
@@ -113,14 +137,17 @@ export function showStart(onReady, link = null) {
     h('summary', {}, 'More options'),
     fixedOwner ? null : field('GitHub username', ownerIn),
     field('Notes repository name', repoIn),
-    h('button', { type: 'button', class: 'btn wide', html: icon('archive'), onclick: () => showRestore(onReady) }, h('span', {}, 'Restore from a backup file')));
+    h('button', { type: 'button', class: 'btn wide', html: icon('archive'), onclick: () => showRestore(onReady) }, h('span', {}, 'Restore from a backup file')),
+    h('p', { class: 'muted small' }, 'Adding a new phone? On a device you already use, open Settings → Security → Show sign-in code and scan it. Then you only need your passphrase.'));
 
   // novalidate: the hidden "again" field must not block the first step; every field is checked below.
+  const steps = githubSteps(() => repoIn.value.trim(), 'No access key yet? Do these two steps on GitHub. Each opens in a new tab.');
+  repoIn.addEventListener('input', () => steps.update());
   const form = h('form', { class: 'auth-form', novalidate: true },
     h('h2', {}, 'Log in'),
     h('p', { class: 'muted' }, 'This is a private library. Only its owner can open it.'),
+    steps,
     field('GitHub access key', tokenIn),
-    tokenHelp(),
     pass.el,
     createBox,
     remember.el,
@@ -298,15 +325,8 @@ export function githubForm({ onSaved, onSubmit, submitLabel = 'Save and sync', e
   const go = h('button', { class: 'btn primary wide', type: 'submit' }, submitLabel);
   const test = h('button', { class: 'btn wide', type: 'button' }, 'Test connection');
 
-  const help = h('details', { class: 'help' },
-    h('summary', {}, 'How do I get a repository and token?'),
-    h('ol', {},
-      h('li', {}, 'On github.com, create a new repository (for example ', h('code', {}, 'jif-vault'), ') and set it to ', h('strong', {}, 'Private'), '.'),
-      h('li', {}, 'Open GitHub ', h('strong', {}, 'Settings → Developer settings → Personal access tokens → Fine-grained tokens'), ' and generate a new token.'),
-      h('li', {}, 'Under repository access choose ', h('strong', {}, 'Only select repositories'), ' and pick your vault repository only.'),
-      h('li', {}, 'Under permissions give ', h('strong', {}, 'Contents: Read and write'), '. Nothing else is needed.'),
-      h('li', {}, 'Copy the token and paste it here. It is stored encrypted on this device and only sent to api.github.com.')),
-    h('p', { class: 'muted' }, 'Use a different repository from the one that hosts the website. Renew the token before it expires.'));
+  const help = githubSteps(() => repo.input.value.trim(), 'Need a notes repository or a new access key? Each button opens GitHub in a new tab.');
+  repo.input.addEventListener('input', () => help.update());
 
   const read = () => ({ owner: owner.input.value.trim(), repo: repo.input.value.trim(), branch: branch.input.value.trim() || 'main', token: token.input.value.trim() });
   const valid = (c) => {
