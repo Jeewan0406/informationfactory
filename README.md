@@ -1,0 +1,75 @@
+# Jeewan Information Factory
+
+A private, encrypted, Word-style notes workspace that runs in your browser and is hosted on GitHub Pages.
+
+- **Word-style editor:** headings, fonts, font sizes (in points), text colour, highlight colour, bold, italic, underline, strikethrough, subscript, superscript, alignment, line spacing, bulleted, numbered and check lists, quotes, code, tables (with cell colours, merging and resizing), pictures (paste, drop or insert, with resizing), links.
+- **Smart web paste:** pasting from a website keeps the formatting, removes scripts, frames, forms, event handlers and tracking codes from links, and offers to save the page address as the note's source.
+- **Organisation:** nested folders, tags, favourites, pinned notes, trash, drag notes onto folders, instant search (titles, tags, previews and full text), sorting.
+- **Export and backup:** one note as Word (.docx), PDF (print), Markdown or HTML. All notes as an HTML or Markdown .zip. A full **encrypted** backup .zip, and restore from it. Import .txt, .md and .html files.
+- **Sync:** encrypted notes are saved to your own **private** GitHub repository, so they are backed up with full history and appear on every device.
+
+## How your notes are protected
+
+| Layer | What it does |
+| --- | --- |
+| AES-256-GCM encryption | Every note, title, folder name and tag is encrypted in the browser before it is stored on the device or sent to GitHub. GitHub only receives scrambled data. |
+| Argon2id key derivation | The key is made from your passphrase with Argon2id (64 MiB memory, 3 passes), which makes guessing passphrases slow and costly. |
+| Key wrapping | A random 256-bit data key encrypts the notes. Your passphrase only unlocks that key, so changing the passphrase is instant. |
+| Bound ciphertexts | Each encrypted file is tied to its purpose and name, so files cannot be swapped without detection. |
+| Strict Content Security Policy | Only this site's own code can run. No outside scripts, fonts, analytics or trackers. Data can only be sent to `api.github.com`. |
+| Cleaning of pasted content | DOMPurify plus the editor's own allow-list remove anything that is not plain formatting. |
+| Anti-crawler signals | `robots.txt` and `noai` meta tags ask AI crawlers and search engines not to collect the site. They are requests, not locks: the encryption is the real protection. |
+| Auto-lock | The vault locks after a period without activity (default 15 minutes) and wipes keys from memory. |
+| One tab at a time | Prevents two tabs from overwriting each other. |
+
+**About "quantum-proof":** no system is proven safe against future quantum computers. AES-256 is a symmetric cipher with a 256-bit key, which is the kind of encryption generally treated as resistant to quantum attacks. The vault uses no public-key cryptography for your notes, which is the part quantum computers are expected to break. The HTTPS connection to GitHub is controlled by GitHub and your browser, not by this site.
+
+**What this cannot protect against:** a weak or reused passphrase, malware or a malicious browser extension on your device, someone using your device while the vault is unlocked, or loss of the passphrase (there is no recovery).
+
+## Set it up (about 10 minutes)
+
+You need two GitHub repositories:
+
+1. **The website repository** (this code), for example `jeewan-information-factory`. On a free GitHub plan it must be public for GitHub Pages to serve it. That is safe: it contains only code, no notes.
+2. **The vault repository**, for example `jif-vault`. Create it as **Private** and leave it empty. Your encrypted notes go here.
+
+### Turn on GitHub Pages for the website
+
+1. Push this code to the `main` branch of the website repository.
+2. In the repository, open **Settings → Pages**, and under **Build and deployment → Source** choose **GitHub Actions**.
+3. The included workflow (`.github/workflows/deploy.yml`) builds and publishes the site on every push. The address will be `https://<your-username>.github.io/<repository-name>/`.
+
+### Create an access token for the vault
+
+1. On GitHub open **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**.
+2. Repository access: **Only select repositories** → choose your vault repository only.
+3. Permissions: **Contents → Read and write**. Nothing else.
+4. Choose an expiry date and remember to renew the token before it ends.
+
+### First use
+
+Open the site, choose **Create a new vault**, pick a strong passphrase, then enter your GitHub username, the vault repository name and the token. On other devices choose **Open my vault from GitHub** and use the same details and passphrase.
+
+## Limits
+
+- Note content is downloaded to a device when you first open the note (or all at once from **Settings → GitHub sync → Download all notes**). Titles, tags and previews of every note are always searchable. Full-text search covers notes stored on that device.
+- GitHub limits repository size and API requests (an authenticated user gets a fixed number of API requests per hour). Each sync uses about 7 requests, whatever the number of changed notes. Very large vaults (hundreds of thousands of notes with pictures) may reach GitHub's repository size limits.
+- Pictures are stored inside notes, compressed to at most 1600 pixels on the long side.
+
+## Develop
+
+```bash
+npm install
+npm run dev      # local development server
+npm run build    # production build in dist/
+```
+
+Automated browser tests (use a fake GitHub server, never the real one):
+
+```bash
+node tests/mock-github.mjs &
+JIF_MOCK_API=http://127.0.0.1:4600 npx vite preview --port 4173 &
+node tests/e2e-1.mjs && node tests/e2e-2.mjs && node tests/scale.mjs
+```
+
+Built with TipTap and ProseMirror (editor), DOMPurify, hash-wasm (Argon2id), docx, fflate and marked.
