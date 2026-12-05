@@ -7,6 +7,7 @@ import { passphraseBits } from './crypto.js';
 import { makeZip, readZip, toHtmlDocument, toMarkdown, importFile } from './export.js';
 import { htmlToJson } from './editor.js';
 import { storageEstimate } from './db.js';
+import { renderSVG } from 'uqr';
 
 export function openSettings(tab = 'sync') {
   const tabs = [
@@ -105,6 +106,20 @@ function syncTab() {
 // ---------------------------------------------------------------- security
 function securityTab() {
   const out = [];
+  const stay = h('input', { type: 'checkbox', checked: store.isRemembered() });
+  stay.addEventListener('change', async () => {
+    if (stay.checked) await store.rememberDevice();
+    else await store.forgetDevice();
+    window.dispatchEvent(new Event('jif-autolock'));
+    toast(stay.checked ? 'This device will keep you logged in.' : 'This device will ask for your passphrase next time.', 'ok');
+  });
+  out.push(section('This device',
+    p('When you stay logged in, this browser opens your notes without asking for the passphrase. Anyone who can use this device can then read your notes, so untick this on a shared computer.'),
+    h('label', { class: 'check' }, stay, h('span', {}, 'Stay logged in on this device')),
+    h('button', { class: 'btn', html: icon('logout'), onclick: async () => { if (await confirmBox('Log out?', 'Your notes stay saved. You will need your passphrase to open them on this device again.', 'Log out')) store.logOut(); } }, h('span', {}, 'Log out of this device'))));
+
+  out.push(section('Log in on another device', p('Open your notes on a new phone or computer without typing the GitHub access key. Show the code here, scan it with the other device, then enter your passphrase there.'), signInBox()));
+
   out.push(section('How your notes are protected',
     h('ul', { class: 'shield-list' },
       li('lock', 'Every note, folder name, tag and title is encrypted with AES-256-GCM in your browser before it is stored on this device or sent to GitHub.'),
@@ -112,7 +127,8 @@ function securityTab() {
       li('shield', 'AES-256 is a symmetric cipher with a 256-bit key, which is the type of encryption generally treated as resistant to quantum computers.'),
       li('globe', 'The site loads no outside scripts, fonts or trackers. A strict security policy blocks any code that is not part of this site.'),
       li('check', 'Pasted web content is cleaned: scripts, frames, forms, hidden tracking codes and unsafe links are removed.'),
-      li('eye', 'AI crawlers and search engines are asked not to index or collect the site, and the stored notes are unreadable to them anyway.'))));
+      li('eye', 'AI crawlers and search engines are asked not to index or collect the site, and the stored notes are unreadable to them anyway.'),
+      li('phone', 'On a device where you stay logged in, the key is kept in the browser in a form this site can use but no code can copy out. Visitors on any other device only see the log-in screen.'))));
 
   const old = h('input', { class: 'input', type: 'password', autocomplete: 'current-password' });
   const n1 = h('input', { class: 'input', type: 'password', autocomplete: 'new-password' });
@@ -147,11 +163,42 @@ function securityTab() {
     window.dispatchEvent(new Event('jif-autolock'));
     toast('Saved.', 'ok');
   });
-  out.push(section('Automatic lock', p('Lock the vault after this much time without activity. Locking removes the key and all decrypted notes from memory.'), h('label', { class: 'field inline' }, h('span', {}, 'Lock after'), sel),
-    h('button', { class: 'btn', html: icon('lock'), onclick: () => store.lock() }, h('span', {}, 'Lock now'))));
+  out.push(section('Automatic lock', p('Only used when "Stay logged in" is off: the notes lock after this much time without activity, and the passphrase is needed again.'), h('label', { class: 'field inline' }, h('span', {}, 'Lock after'), sel)));
   return out;
 }
 const li = (ic, text) => h('li', { html: icon(ic) }, h('span', {}, text));
+
+// A QR code and link that let another device log in with the passphrase only.
+function signInBox() {
+  const box = h('div', { class: 'signin-box' });
+  const showBtn = h('button', { class: 'btn primary', type: 'button', html: icon('phone') }, h('span', {}, 'Show sign-in code'));
+  showBtn.addEventListener('click', async () => {
+    let url;
+    try {
+      url = await store.makeSignInLink();
+    } catch (e) {
+      return toast(e.message, 'error', 6000);
+    }
+    const qr = h('div', { class: 'qr', role: 'img', 'aria-label': 'Sign-in QR code', html: renderSVG(url, { ecc: 'L', border: 2 }) });
+    const copy = h('button', { class: 'btn', type: 'button', html: icon('copy') }, h('span', {}, 'Copy link'));
+    copy.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(url);
+        toast('Link copied. Open it on your other device.', 'ok');
+      } catch {
+        toast('Copying is blocked in this browser. Scan the code instead.', 'error');
+      }
+    });
+    const hide = h('button', { class: 'btn ghost', type: 'button' }, 'Hide');
+    hide.addEventListener('click', () => box.replaceChildren(showBtn));
+    box.replaceChildren(qr, h('div', { class: 'qr-side' },
+      p('Scan this with the camera of your other device, or copy the link and open it there. Then enter your passphrase.'),
+      h('div', { class: 'tr-line alert', html: icon('alert') }, h('span', {}, 'Keep this code private, like a house key. Do not post it anywhere. It only works together with your passphrase.')),
+      h('div', { class: 'row-btns' }, copy, hide)));
+  });
+  box.append(showBtn);
+  return box;
+}
 
 // ---------------------------------------------------------------- backup, export, import
 function backupTab() {

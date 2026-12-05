@@ -1,11 +1,13 @@
 // End-to-end test part 1: create vault, connect (fake) GitHub, write and format notes.
 import { createRequire } from 'node:module';
+import { firstLogin } from './helpers.mjs';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const BASE = 'http://localhost:4173/';
 const SHOTS = process.env.SHOTS || process.env.TMPDIR || '/tmp';
 const PASS = 'correct horse battery staple 42';
 const errors = [];
 
+await fetch('http://127.0.0.1:4600/__reset');
 const browser = await chromium.launch();
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, permissions: ['clipboard-read', 'clipboard-write'] });
 await ctx.addInitScript(() => localStorage.setItem('jif:testApiBase', 'http://localhost:4173/mockapi'));
@@ -14,23 +16,10 @@ page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + 
 page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
 
 await page.goto(BASE);
-await page.getByText('Create a new vault').click();
-await page.screenshot({ path: SHOTS + '/01-create.png' });
-await page.locator('#p1').fill(PASS);
-await page.locator('#p2').fill(PASS);
-await page.locator('#ack').check();
+await page.screenshot({ path: SHOTS + '/01-login.png' });
 const t0 = Date.now();
-await page.getByRole('button', { name: 'Create my vault' }).click();
-await page.getByText('Connect GitHub (recommended)').waitFor();
-console.log('vault created in', Date.now() - t0, 'ms');
-await page.locator('input[name=owner]').fill('tester');
-await page.locator('input[name=token]').fill('test-token-0123456789abcdef');
-await page.getByRole('button', { name: 'Test connection' }).click();
-await page.locator('.test-result .tr-line').first().waitFor();
-console.log('test result:', await page.locator('.test-result').innerText());
-await page.screenshot({ path: SHOTS + '/02-connect.png' });
-await page.getByRole('button', { name: 'Connect and continue' }).click();
-await page.locator('.topbar').waitFor({ timeout: 15000 });
+await firstLogin(page, { pass: PASS });
+console.log('library created and connected in', Date.now() - t0, 'ms');
 await page.waitForTimeout(800);
 console.log('sync pill:', await page.locator('.sync-pill').innerText());
 await page.screenshot({ path: SHOTS + '/03-empty.png' });

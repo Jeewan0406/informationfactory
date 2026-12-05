@@ -35,7 +35,7 @@ export function startApp() {
     syncPill,
     newBtn,
     h('button', { class: 'icon-btn', title: 'Settings, backup and export', 'aria-label': 'Settings', html: icon('settings'), onclick: () => openSettings() }),
-    h('button', { class: 'icon-btn', title: 'Lock now', 'aria-label': 'Lock', html: icon('lock'), onclick: () => store.lock() })
+    h('button', { class: 'icon-btn', title: 'Log out of this device', 'aria-label': 'Log out', html: icon('logout'), onclick: confirmLogOut })
   );
 
   const sidebar = h('aside', { class: 'sidebar', 'aria-label': 'Library' });
@@ -846,4 +846,12 @@ export function startApp() {
     if (ui.currentId) localStorage.setItem('jif:lastNote', ui.currentId);
   });
   return { newNote, openNote, saveCurrent };
+}
+
+// Logging out forgets this device, so the passphrase is needed here next time.
+async function confirmLogOut() {
+  const msg = store.isRemembered()
+    ? 'This device will forget you. Your notes stay saved, but you will need your passphrase to open them here again.'
+    : 'Your notes stay saved. You will need your passphrase to open them again.';
+  if (await confirmBox('Log out?', msg, 'Log out')) store.logOut();
 }

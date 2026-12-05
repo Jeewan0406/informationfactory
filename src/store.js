@@ -95,14 +95,15 @@ export async function unlock(passphrase) {
 }
 
 // Connects a new device to a vault that already exists in GitHub.
-export async function joinFromGitHub(cfg, passphrase) {
+export async function joinFromGitHub(cfg, passphrase, known = null) {
   const gh = new GitHub(cfg);
   const head = await gh.headSha();
-  if (!head) throw new Error('This repository is empty. Choose "Create a new vault" instead.');
+  if (!head) throw new Error('No notes were found in this repository yet.');
   const text = await gh.fileText(HEADER_PATH, head);
-  if (!text) throw new Error('No Jeewan Information Factory vault was found in this repository.');
+  if (!text) throw new Error('No Jeewan Information Factory notes were found in this repository.');
   const header = JSON.parse(text);
-  const dek = await C.unlockVault(header, passphrase);
+  // A sign-in link already unlocked the same key: skip the second slow passphrase check.
+  const dek = known && known.header.wrappedKey === header.wrappedKey ? known.dek : await C.unlockVault(header, passphrase);
   await DB.wipeAll();
   await DB.kvSet('header', header);
   await DB.kvSet('syncState', { lastCommit: null, headerSha: null, metaSha: null, headerDirty: false, lastSync: 0 });
@@ -175,6 +176,91 @@ export async function lock() {
   location.reload();
 }
 
+// ---------------------------------------------------------------- this device remembers you
+// The data key is kept in this browser's own storage as a non-extractable CryptoKey:
+// this site can use it to open the notes, but no code can read the key's bytes or copy it out.
+let remembered = false;
+export const isRemembered = () => remembered;
+
+export async function rememberDevice() {
+  if (!S.dek) return;
+  await DB.kvSet('deviceKey', S.dek);
+  await DB.kvSet('deviceCheck', await C.encryptJson(S.dek, 'local:device', { at: Date.now() }));
+  remembered = true;
+}
+
+export async function forgetDevice() {
+  await DB.kvDel('deviceKey');
+  await DB.kvDel('deviceCheck');
+  remembered = false;
+}
+
+// Opens the notes without a passphrase on a remembered device. Returns false if this device is not remembered.
+export async function unlockRemembered() {
+  const [header, key, check] = await Promise.all([DB.kvGet('header'), DB.kvGet('deviceKey'), DB.kvGet('deviceCheck')]);
+  if (!header || !key || !check) return false;
+  try {
+    await C.decryptJson(key, 'local:device', check);
+  } catch {
+    await forgetDevice();
+    return false;
+  }
+  S.header = header;
+  S.dek = key;
+  remembered = true;
+  await loadFromDevice();
+  await afterUnlock();
+  return true;
+}
+
+// Saves everything, forgets this device, and goes back to the log-in screen.
+export async function logOut() {
+  if (S.beforeSync) await S.beforeSync();
+  await flushNow();
+  await forgetDevice();
+  location.reload();
+}
+
+// A sign-in link for another device: the vault's salt, Argon2id settings and wrapped key,
+// plus the GitHub details encrypted with the data key. Useless without the passphrase.
+// Format: #login=1.<salt>.<wrapIv>.<wrappedKey>.<memKiB>.<iterations>.<parallelism>.<encrypted GitHub details>
+const b64u = (b64) => b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+export async function makeSignInLink() {
+  if (!S.ghConfig) throw new Error('Connect GitHub first, so the other device can download your notes.');
+  const c = await C.encryptJson(S.dek, 'link:github', S.ghConfig);
+  const k = S.header.kdf;
+  const code = ['1', b64u(k.salt), b64u(S.header.wrapIv), b64u(S.header.wrappedKey), k.memKiB, k.iterations, k.parallelism, c.slice(C.BLOB_PREFIX.length)].join('.');
+  return location.origin + location.pathname + '#login=' + code;
+}
+
+export function readSignInLink(code) {
+  const parts = String(code).split('.');
+  if (parts.length !== 8 || parts[0] !== '1') return null;
+  const fromU = (u) => {
+    let b = u.replace(/-/g, '+').replace(/_/g, '/');
+    while (b.length % 4) b += '=';
+    return b;
+  };
+  const [, salt, iv, wrapped, m, t, p, c] = parts;
+  return {
+    h: {
+      format: 'jif-vault',
+      version: 1,
+      cipher: 'AES-256-GCM',
+      kdf: { alg: 'argon2id', memKiB: Number(m), iterations: Number(t), parallelism: Number(p), salt: fromU(salt) },
+      wrapIv: fromU(iv),
+      wrappedKey: fromU(wrapped),
+    },
+    c: C.BLOB_PREFIX + c,
+  };
+}
+
+export async function joinWithLink(link, passphrase) {
+  const dek = await C.unlockVault(link.h, passphrase);
+  const cfg = await C.decryptJson(dek, 'link:github', link.c);
+  await joinFromGitHub(cfg, passphrase, { header: link.h, dek });
+}
+
 export async function changePassphrase(oldPass, newPass) {
   await flushNow();
   const header = await C.rewrapVault(S.header, oldPass, newPass);
@@ -232,6 +318,7 @@ export async function testGitHub(cfg) {
     hasVault,
     sameVault,
     fullName: info.full_name,
+    defaultBranch: info.default_branch || 'main',
   };
 }
 

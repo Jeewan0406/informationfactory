@@ -35,147 +35,194 @@ function passField(label, id, autocomplete = 'new-password') {
   return { input, el: h('label', { class: 'field' }, h('span', {}, label), h('div', { class: 'pass-wrap' }, input, eye)) };
 }
 
-// ---------------------------------------------------------------- welcome
-export function showWelcome(onReady) {
-  const choice = (ic, title, text, fn, primary) => {
-    const b = h('button', { type: 'button', class: 'choice' + (primary ? ' primary' : ''), html: icon(ic) }, h('div', {}, h('strong', {}, title), h('span', {}, text)));
-    b.addEventListener('click', fn);
-    return b;
-  };
-  screen(
-    h('div', { class: 'choices' },
-      choice('filePlus', 'Create a new vault', 'Start fresh on this device. You can connect GitHub in the next step.', () => showCreate(onReady), true),
-      choice('github', 'Open my vault from GitHub', 'Use this on a new phone or computer with your existing notes.', () => showJoin(onReady)),
-      choice('archive', 'Restore from a backup file', 'Open a backup you downloaded earlier.', () => showRestore(onReady)))
-  );
+// On <name>.github.io the notes must live in that same person's GitHub account,
+// so a visitor cannot use this website with their own account.
+export function siteOwner() {
+  const m = location.hostname.match(/^([a-z0-9-]{1,39})\.github\.io$/i);
+  return m ? m[1].toLowerCase() : '';
 }
 
-// ---------------------------------------------------------------- create
-function showCreate(onReady) {
-  const p1 = passField('Choose a passphrase', 'p1');
-  const p2 = passField('Type it again', 'p2');
+function rememberBox() {
+  const input = h('input', { type: 'checkbox', id: 'remember', checked: true });
+  return {
+    input,
+    el: h('label', { class: 'check' }, input, h('span', {}, 'Stay logged in on this device. Untick this on a shared or public computer.')),
+  };
+}
+
+async function finish(remember, onReady) {
+  if (remember.input.checked) await store.rememberDevice();
+  onReady();
+}
+
+function friendly(err, cfg) {
+  if (err.message === 'WRONG_PASSPHRASE') return 'Wrong passphrase.';
+  if (err.status === 404) return `GitHub could not find ${cfg.owner}/${cfg.repo}, or this access key cannot see it.`;
+  if (err.status === 403) return 'This access key is not allowed to use that repository.';
+  return err.message;
+}
+
+const tokenHelp = () =>
+  h('details', { class: 'help' },
+    h('summary', {}, 'Where do I get the access key?'),
+    h('ol', {},
+      h('li', {}, 'On github.com, open ', h('strong', {}, 'Settings → Developer settings → Personal access tokens → Fine-grained tokens'), ' and press ', h('strong', {}, 'Generate new token'), '.'),
+      h('li', {}, 'Under repository access choose ', h('strong', {}, 'Only select repositories'), ' and pick your private notes repository (for example ', h('code', {}, 'jif-vault'), ').'),
+      h('li', {}, 'Under permissions give ', h('strong', {}, 'Contents: Read and write'), '. Nothing else is needed.'),
+      h('li', {}, 'Copy the key and paste it here. It is stored encrypted and only ever sent to api.github.com.')),
+    h('p', { class: 'muted' }, 'First time? Create the notes repository on github.com first and set it to Private. Easier on a new phone: open Settings → Security on a device you already use and scan the sign-in code.'));
+
+// ---------------------------------------------------------------- new device: log in (or set up the first time)
+export function showStart(onReady, link = null) {
+  if (link) return showLinkLogin(onReady, link);
+  const fixedOwner = siteOwner();
+  const field = (label, input) => h('label', { class: 'field' }, h('span', {}, label), input);
+  const ownerIn = h('input', { class: 'input', name: 'owner', value: fixedOwner, placeholder: 'your-username', spellcheck: 'false', autocomplete: 'off' });
+  const repoIn = h('input', { class: 'input', name: 'repo', value: 'jif-vault', spellcheck: 'false', autocomplete: 'off' });
+  const tokenIn = h('input', { class: 'input', name: 'token', type: 'password', placeholder: 'github_pat_…', spellcheck: 'false', autocomplete: 'off' });
+  const pass = passField('Passphrase', 'sp', 'current-password');
+  const pass2 = passField('Type the same passphrase again', 'sp2');
   const meter = h('div', { class: 'meter' }, h('div', { class: 'meter-bar' }));
-  const meterText = h('small', { class: 'muted' }, 'Use at least 12 characters. A short sentence works well.');
-  const ack = h('input', { type: 'checkbox', id: 'ack' });
-  const go = h('button', { class: 'btn primary wide', type: 'submit' }, 'Create my vault');
-  p1.input.addEventListener('input', () => {
-    const bits = passphraseBits(p1.input.value);
-    const pct = Math.min(100, (bits / 90) * 100);
-    meter.firstChild.style.width = pct + '%';
+  const meterText = h('small', { class: 'muted' }, '');
+  const remember = rememberBox();
+  const go = h('button', { class: 'btn primary wide', type: 'submit', html: icon('lock') }, h('span', {}, 'Log in'));
+  const createBox = h('div', { class: 'create-box', hidden: true },
+    h('div', { class: 'tr-line info', html: icon('info') }, h('span', {}, 'This repository has no notes yet, so a new library will be made. If you forget the passphrase, nobody can recover your notes, so write it down somewhere safe.')),
+    meter, meterText, pass2.el);
+  const where = h('p', { class: 'muted small' });
+  const showWhere = () => (where.textContent = `Notes are stored in ${ownerIn.value.trim() || '…'}/${repoIn.value.trim() || '…'} on GitHub.`);
+  showWhere();
+
+  let creating = false;
+  const reset = () => {
+    showWhere();
+    if (!creating) return;
+    creating = false;
+    createBox.hidden = true;
+    go.lastChild.textContent = 'Log in';
+  };
+  for (const el of [ownerIn, repoIn, tokenIn]) el.addEventListener('input', reset);
+  pass.input.addEventListener('input', () => {
+    const bits = passphraseBits(pass.input.value);
+    meter.firstChild.style.width = Math.min(100, (bits / 90) * 100) + '%';
     meter.dataset.level = bits < 45 ? 'weak' : bits < 70 ? 'ok' : 'strong';
-    meterText.textContent = bits < 45 ? 'Weak: make it longer.' : bits < 70 ? 'Fair: a few more words would make it stronger.' : 'Strong passphrase.';
+    meterText.textContent = bits < 45 ? 'Weak: use at least 12 characters, for example a short sentence.' : bits < 70 ? 'Fair: a few more words would make it stronger.' : 'Strong passphrase.';
   });
-  const form = h('form', { class: 'auth-form' },
-    h('h2', {}, 'Create your vault'),
-    h('p', { class: 'muted' }, 'This passphrase locks all your notes. It never leaves this device and is never sent to GitHub.'),
-    p1.el, meter, meterText, p2.el,
-    h('label', { class: 'check' }, ack, h('span', {}, 'I understand that if I forget this passphrase, nobody can recover my notes.')),
+
+  const more = h('details', { class: 'help' },
+    h('summary', {}, 'More options'),
+    fixedOwner ? null : field('GitHub username', ownerIn),
+    field('Notes repository name', repoIn),
+    h('button', { type: 'button', class: 'btn wide', html: icon('archive'), onclick: () => showRestore(onReady) }, h('span', {}, 'Restore from a backup file')));
+
+  // novalidate: the hidden "again" field must not block the first step; every field is checked below.
+  const form = h('form', { class: 'auth-form', novalidate: true },
+    h('h2', {}, 'Log in'),
+    h('p', { class: 'muted' }, 'This is a private library. Only its owner can open it.'),
+    field('GitHub access key', tokenIn),
+    tokenHelp(),
+    pass.el,
+    createBox,
+    remember.el,
+    where,
     go,
-    h('button', { type: 'button', class: 'btn ghost wide', onclick: () => showWelcome(onReady) }, 'Back'));
+    more);
+
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const a = p1.input.value;
-    if (a.length < 12) return toast('Please use at least 12 characters.', 'error');
-    if (passphraseBits(a) < 45) return toast('This passphrase is too easy to guess. Please make it longer.', 'error');
-    if (a !== p2.input.value) return toast('The two passphrases do not match.', 'error');
-    if (!ack.checked) return toast('Please tick the box to confirm you understand.', 'error');
-    const done = busy(go, 'Creating secure keys…');
+    const cfg = { owner: ownerIn.value.trim(), repo: repoIn.value.trim(), branch: 'main', token: tokenIn.value.trim() };
+    const pw = pass.input.value;
+    if (!/^[A-Za-z0-9-]{1,39}$/.test(cfg.owner)) return toast('Please enter your GitHub username under "More options".', 'error');
+    if (!/^[A-Za-z0-9._-]{1,100}$/.test(cfg.repo)) return toast('Please enter a valid repository name under "More options".', 'error');
+    if (cfg.token.length < 20) return toast('Please paste the full GitHub access key.', 'error');
+    if (!pw) return toast('Please enter your passphrase.', 'error');
+    if (creating) {
+      if (pw.length < 12 || passphraseBits(pw) < 45) return toast('This passphrase is too easy to guess. Please use at least 12 characters.', 'error');
+      if (pw !== pass2.input.value) return toast('The two passphrases do not match.', 'error');
+    }
+    const done = busy(go, creating ? 'Creating your library…' : 'Logging in…');
     try {
-      await store.createNewVault(a);
-      showConnectStep(onReady);
+      if (!creating) {
+        const r = await store.testGitHub(cfg);
+        if (!r.canPush) throw new Error('This access key cannot save to the repository. Give it "Contents: Read and write".');
+        if (!r.private) toast(`${r.fullName} is public. Your notes stay encrypted, but a private repository is strongly recommended.`, 'error', 7000);
+        cfg.branch = r.defaultBranch || 'main';
+        if (r.hasVault) {
+          await store.joinFromGitHub(cfg, pw);
+          return finish(remember, onReady);
+        }
+        creating = true;
+        createBox.hidden = false;
+        done();
+        go.lastChild.textContent = 'Create my library';
+        pass.input.dispatchEvent(new Event('input'));
+        pass2.input.focus();
+        return;
+      }
+      await store.createNewVault(pw);
+      await store.saveGitHubConfig(cfg);
+      await store.syncNow();
+      await finish(remember, onReady);
     } catch (err) {
       done();
-      toast(err.message, 'error');
+      toast(friendly(err, cfg), 'error', 6000);
     }
   });
   screen(form);
-  p1.input.focus();
+  tokenIn.focus();
 }
 
-function showConnectStep(onReady) {
-  const wrap = h('div', { class: 'auth-form' },
-    h('h2', {}, 'Connect GitHub (recommended)'),
-    h('p', { class: 'muted' }, 'Your encrypted notes will be saved to your own private GitHub repository, so they are backed up and appear on all your devices.'));
-  wrap.append(githubForm({ onSaved: () => onReady(), submitLabel: 'Connect and continue' }));
-  wrap.append(h('button', { type: 'button', class: 'btn ghost wide', onclick: () => onReady() }, 'Skip for now (keep notes on this device only)'));
-  screen(wrap);
-}
-
-// ---------------------------------------------------------------- join from GitHub
-function showJoin(onReady) {
-  const pass = passField('Your vault passphrase', 'jp', 'current-password');
-  const wrap = h('div', { class: 'auth-form' },
-    h('h2', {}, 'Open my vault from GitHub'),
-    h('p', { class: 'muted' }, 'Enter the same repository and passphrase you used on your other device.'));
-  const form = githubForm({
-    extra: pass.el,
-    submitLabel: 'Open vault',
-    onSubmit: async (cfg) => {
-      if (!pass.input.value) throw new Error('Please enter your passphrase.');
-      try {
-        await store.joinFromGitHub(cfg, pass.input.value);
-      } catch (e) {
-        if (e.message === 'WRONG_PASSPHRASE') throw new Error('Wrong passphrase for this vault.');
-        throw e;
-      }
-      onReady();
-    },
-  });
-  wrap.append(form, h('button', { type: 'button', class: 'btn ghost wide', onclick: () => showWelcome(onReady) }, 'Back'));
-  screen(wrap);
-}
-
-// ---------------------------------------------------------------- restore
-async function showRestore(onReady) {
-  const [file] = await pickFile('.zip,application/zip');
-  if (!file) return;
-  let files;
-  try {
-    files = await readZip(file);
-    if (!files['vault.json']) throw new Error();
-  } catch {
-    toast('This file is not a Jeewan Information Factory backup.', 'error');
-    return;
-  }
-  const pass = passField('Passphrase of this backup', 'rp', 'current-password');
-  const go = h('button', { class: 'btn primary wide', type: 'submit' }, 'Restore');
-  const form = h('form', { class: 'auth-form' }, h('h2', {}, 'Restore from backup'), h('p', { class: 'muted' }, file.name), pass.el, go,
-    h('button', { type: 'button', class: 'btn ghost wide', onclick: () => showWelcome(onReady) }, 'Back'));
+// ---------------------------------------------------------------- new device opened with a sign-in link
+function showLinkLogin(onReady, link) {
+  const pass = passField('Passphrase', 'kp', 'current-password');
+  const remember = rememberBox();
+  const go = h('button', { class: 'btn primary wide', type: 'submit', html: icon('lock') }, h('span', {}, 'Log in'));
+  const form = h('form', { class: 'auth-form' },
+    h('h2', {}, 'Log in on this device'),
+    h('p', { class: 'muted' }, 'You opened a sign-in link. Enter your passphrase to open your notes here.'),
+    pass.el, remember.el, go,
+    h('button', { type: 'button', class: 'link-btn', onclick: () => showStart(onReady) }, 'Log in another way'));
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const done = busy(go, 'Restoring…');
+    if (!pass.input.value) return;
+    const done = busy(go, 'Logging in…');
     try {
-      await store.restoreBackupToNewDevice(files, pass.input.value);
-      showConnectStep(onReady);
+      await store.joinWithLink(link, pass.input.value);
+      await finish(remember, onReady);
     } catch (err) {
       done();
-      toast(err.message === 'WRONG_PASSPHRASE' ? 'Wrong passphrase for this backup.' : err.message, 'error');
+      pass.input.select();
+      const msg = err.message === 'WRONG_PASSPHRASE'
+        ? 'Wrong passphrase. If you changed your passphrase after making this link, make a new link.'
+        : err.message === 'DECRYPT_FAILED' ? 'This sign-in link is damaged. Please make a new one.' : err.message;
+      toast(msg, 'error', 6000);
     }
   });
   screen(form);
   pass.input.focus();
 }
 
-// ---------------------------------------------------------------- lock screen
-export function showLock(onReady) {
+// ---------------------------------------------------------------- this device has notes but is not remembered
+export function showLogin(onReady) {
   const pass = passField('Passphrase', 'lp', 'current-password');
-  const go = h('button', { class: 'btn primary wide', type: 'submit', html: icon('lock') }, h('span', {}, 'Unlock'));
+  const remember = rememberBox();
+  const go = h('button', { class: 'btn primary wide', type: 'submit', html: icon('lock') }, h('span', {}, 'Log in'));
   let fails = 0;
-  const form = h('form', { class: 'auth-form' }, h('h2', {}, 'Unlock your vault'), pass.el, go,
+  const form = h('form', { class: 'auth-form' }, h('h2', {}, 'Welcome back'), h('p', { class: 'muted' }, 'Enter your passphrase to open your notes.'), pass.el, remember.el, go,
     h('button', {
       type: 'button',
       class: 'link-btn',
       onclick: async () => {
-        if (await confirmBox('Erase this device?', 'This deletes the vault stored in this browser. Notes already synced to GitHub stay safe there, and you can open them again with "Open my vault from GitHub". Notes not yet synced will be lost.', 'Erase this device', true)) store.eraseDevice();
+        if (await confirmBox('Erase this device?', 'This deletes the notes stored in this browser. Notes already saved to GitHub stay safe there, and you can log in again later. Notes not yet saved to GitHub will be lost.', 'Erase this device', true)) store.eraseDevice();
       },
-    }, 'Use a different vault or erase this device'));
+    }, 'Not your device? Erase the notes from this browser'));
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!pass.input.value) return;
-    const done = busy(go, 'Unlocking…');
+    const done = busy(go, 'Logging in…');
     try {
       await store.unlock(pass.input.value);
-      onReady();
+      await finish(remember, onReady);
     } catch (err) {
       done();
       fails++;
@@ -192,6 +239,48 @@ export function showLock(onReady) {
   pass.input.focus();
 }
 
+function showConnectStep(onReady) {
+  const wrap = h('div', { class: 'auth-form' },
+    h('h2', {}, 'Connect GitHub (recommended)'),
+    h('p', { class: 'muted' }, 'Your encrypted notes will be saved to your own private GitHub repository, so they are backed up and appear on all your devices.'));
+  wrap.append(githubForm({ onSaved: () => onReady(), submitLabel: 'Connect and continue' }));
+  wrap.append(h('button', { type: 'button', class: 'btn ghost wide', onclick: () => onReady() }, 'Skip for now (keep notes on this device only)'));
+  screen(wrap);
+}
+
+// ---------------------------------------------------------------- restore
+async function showRestore(onReady) {
+  const [file] = await pickFile('.zip,application/zip');
+  if (!file) return;
+  let files;
+  try {
+    files = await readZip(file);
+    if (!files['vault.json']) throw new Error();
+  } catch {
+    toast('This file is not a Jeewan Information Factory backup.', 'error');
+    return;
+  }
+  const pass = passField('Passphrase of this backup', 'rp', 'current-password');
+  const remember = rememberBox();
+  const go = h('button', { class: 'btn primary wide', type: 'submit' }, 'Restore');
+  const form = h('form', { class: 'auth-form' }, h('h2', {}, 'Restore from backup'), h('p', { class: 'muted' }, file.name), pass.el, remember.el, go,
+    h('button', { type: 'button', class: 'btn ghost wide', onclick: () => showStart(onReady) }, 'Back'));
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const done = busy(go, 'Restoring…');
+    try {
+      await store.restoreBackupToNewDevice(files, pass.input.value);
+      if (remember.input.checked) await store.rememberDevice();
+      showConnectStep(onReady);
+    } catch (err) {
+      done();
+      toast(err.message === 'WRONG_PASSPHRASE' ? 'Wrong passphrase for this backup.' : err.message, 'error');
+    }
+  });
+  screen(form);
+  pass.input.focus();
+}
+
 // ---------------------------------------------------------------- GitHub form (also used in Settings)
 export function githubForm({ onSaved, onSubmit, submitLabel = 'Save and sync', extra = null, initial = null }) {
   const cfg = initial || store.getGitHubConfig() || { owner: '', repo: 'jif-vault', branch: 'main', token: '' };
@@ -199,10 +288,12 @@ export function githubForm({ onSaved, onSubmit, submitLabel = 'Save and sync', e
     const input = h('input', { class: 'input', name, value: value || '', spellcheck: 'false', autocomplete: 'off', ...attrs });
     return { input, el: h('label', { class: 'field' }, h('span', {}, label), input) };
   };
-  const owner = f('GitHub username', 'owner', cfg.owner, { placeholder: 'your-username', required: true });
+  const fixedOwner = siteOwner();
+  const owner = f('GitHub username', 'owner', fixedOwner || cfg.owner, { placeholder: 'your-username', required: true, readonly: !!fixedOwner });
   const repo = f('Private repository name', 'repo', cfg.repo, { placeholder: 'jif-vault', required: true });
   const branch = f('Branch', 'branch', cfg.branch || 'main');
-  const token = f('Fine-grained access token', 'token', cfg.token, { type: 'password', placeholder: 'github_pat_…', required: true });
+  const advanced = h('details', { class: 'help' }, h('summary', {}, 'Advanced'), branch.el);
+  const token = f('GitHub access key', 'token', cfg.token, { type: 'password', placeholder: 'github_pat_…', required: true });
   const result = h('div', { class: 'test-result', role: 'status' });
   const go = h('button', { class: 'btn primary wide', type: 'submit' }, submitLabel);
   const test = h('button', { class: 'btn wide', type: 'button' }, 'Test connection');
@@ -257,7 +348,7 @@ export function githubForm({ onSaved, onSubmit, submitLabel = 'Save and sync', e
     }
   });
 
-  const form = h('form', { class: 'gh-form' }, owner.el, repo.el, branch.el, token.el, extra, help, result, test, go);
+  const form = h('form', { class: 'gh-form' }, fixedOwner ? null : owner.el, repo.el, token.el, extra, help, advanced, result, test, go);
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const done = busy(go, 'Connecting…');

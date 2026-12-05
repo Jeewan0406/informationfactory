@@ -1,6 +1,6 @@
 import './styles.css';
 import * as store from './store.js';
-import { showWelcome, showLock, showOtherTab } from './setup.js';
+import { showStart, showLogin, showOtherTab } from './setup.js';
 import { startApp } from './app.js';
 import { toast } from './ui.js';
 
@@ -30,6 +30,7 @@ function startAutoLock() {
   let timer;
   const arm = () => {
     clearTimeout(timer);
+    if (store.isRemembered()) return; // a remembered device stays logged in until you log out
     const mins = Number(localStorage.getItem('jif:autolock') ?? '15');
     if (mins > 0) timer = setTimeout(() => store.lock(), mins * 60 * 1000);
   };
@@ -61,8 +62,29 @@ async function boot() {
     document.getElementById('app').append(p);
     return;
   }
-  if (await store.hasLocalVault()) showLock(ready);
-  else showWelcome(ready);
+  const link = takeSignInLink();
+  if (await store.hasLocalVault()) {
+    if (await store.unlockRemembered()) return ready();
+    if (link) toast('This device already has notes. Log in with your passphrase.', 'info', 6000);
+    return showLogin(ready);
+  }
+  showStart(ready, link);
+}
+
+// A sign-in link pasted into a tab that already shows the site only changes the address's #part: reload to read it.
+window.addEventListener('hashchange', () => {
+  if (location.hash.startsWith('#login=')) location.reload();
+});
+
+// Reads a sign-in link (#login=...) and removes it from the address bar and history straight away.
+function takeSignInLink() {
+  const m = location.hash.match(/^#login=([A-Za-z0-9_.-]{20,4000})$/);
+  if (!location.hash) return null;
+  history.replaceState(null, '', location.pathname + location.search);
+  if (!m) return null;
+  const link = store.readSignInLink(m[1]);
+  if (!link) toast('This sign-in link is damaged. Please make a new one.', 'error', 6000);
+  return link;
 }
 
 window.addEventListener('unhandledrejection', (e) => {

@@ -1,9 +1,11 @@
 // Phone layout check and a rich Word export check.
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
+import { firstLogin } from './helpers.mjs';
 const pw = createRequire(import.meta.url)('playwright');
 const SHOTS = process.env.SHOTS || process.env.TMPDIR || '/tmp';
 const PASS = 'correct horse battery staple 42';
+await fetch('http://127.0.0.1:4600/__reset');
 const browser = await pw.chromium.launch();
 const ctx = await browser.newContext({ ...pw.devices['Pixel 7'], acceptDownloads: true });
 await ctx.addInitScript(() => localStorage.setItem('jif:testApiBase', 'http://localhost:4173/mockapi'));
@@ -12,13 +14,8 @@ const errs = [];
 page.on('pageerror', (e) => errs.push(e.message));
 await page.goto('http://localhost:4173/');
 await page.screenshot({ path: SHOTS + '/10-mobile-welcome.png' });
-await page.getByText('Create a new vault').click();
-await page.locator('#p1').fill(PASS);
-await page.locator('#p2').fill(PASS);
-await page.locator('#ack').check();
-await page.getByRole('button', { name: 'Create my vault' }).click();
-await page.getByText('Skip for now').click();
-await page.locator('.topbar').waitFor();
+await firstLogin(page, { pass: PASS });
+await page.evaluate(() => window.__jif.disconnectGitHub());
 await page.locator('.new-btn').click();
 await page.locator('.title-input').fill('Phone note');
 await page.locator('.page .doc').click();

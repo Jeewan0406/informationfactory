@@ -404,3 +404,16 @@ mark { background: #fff1a8; color: inherit; border-radius: 2px; padding: 0 1px; 
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }
 }
+
+/* sign-in code */
+.signin-box { display: flex; gap: 18px; align-items: flex-start; flex-wrap: wrap; }
+.qr { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 8px; line-height: 0; }
+.qr svg { width: 280px; height: 280px; max-width: 70vw; max-height: 70vw; display: block; shape-rendering: crispEdges; }
+.qr-side { flex: 1; min-width: 220px; display: grid; gap: 10px; }
+.qr-side p { margin: 0; }
+.row-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+.create-box { display: grid; gap: 8px; margin-bottom: 6px; }
+.create-box .tr-line { margin-bottom: 4px; }
+.auth-form p.small { font-size: 12.5px; margin: 0 0 8px; }
+.auth-form .help .field { margin-top: 10px; }
+.auth-form .help .btn.wide { margin-top: 10px; }

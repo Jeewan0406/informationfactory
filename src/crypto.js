@@ -98,6 +98,10 @@ export async function createVault(passphrase) {
 // Returns the data key, or throws 'WRONG_PASSPHRASE'.
 export async function unlockVault(header, passphrase, extractable = false) {
   if (!header || header.format !== 'jif-vault') throw new Error('This is not a Jeewan Information Factory vault.');
+  const k = header.kdf || {};
+  if (!(k.memKiB >= 8192 && k.memKiB <= 1048576 && k.iterations >= 1 && k.iterations <= 20 && k.parallelism >= 1 && k.parallelism <= 8)) {
+    throw new Error('This vault uses unsafe key settings and was not opened.');
+  }
   const kek = await deriveKek(passphrase, b64ToBytes(header.kdf.salt), header.kdf);
   try {
     return await subtle.unwrapKey(

@@ -1,6 +1,7 @@
 // End-to-end test part 2: second device, two-way sync, conflicts, exports, lock, trash, backup.
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
+import { firstLogin } from './helpers.mjs';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const BASE = 'http://localhost:4173/';
 const SHOTS = process.env.SHOTS || process.env.TMPDIR || '/tmp';
@@ -24,15 +25,9 @@ const sync = (page) => page.evaluate(() => window.__jif.syncNow());
 // Device A: fresh vault
 await fetch('http://127.0.0.1:4600/__reset');
 const A = await device('A');
-await A.page.getByText('Create a new vault').click();
-await A.page.locator('#p1').fill(PASS);
-await A.page.locator('#p2').fill(PASS);
-await A.page.locator('#ack').check();
-await A.page.getByRole('button', { name: 'Create my vault' }).click();
-await A.page.locator('input[name=owner]').fill('tester');
-await A.page.locator('input[name=token]').fill(TOKEN);
-await A.page.getByRole('button', { name: 'Connect and continue' }).click();
-await A.page.locator('.topbar').waitFor();
+const startText = await A.page.locator('body').innerText();
+ok(startText.includes('This is a private library') && !startText.includes('Create a new vault'), 'a new visitor only sees the log-in screen');
+await firstLogin(A.page, { pass: PASS });
 await A.page.locator('.new-btn').click();
 await A.page.locator('.title-input').fill('Shared note');
 await A.page.keyboard.press('Enter');
@@ -40,17 +35,18 @@ await A.page.keyboard.type('Written on device A.');
 await A.page.waitForTimeout(900);
 await sync(A.page);
 
-// Device B: join with wrong passphrase, then right one
+// Device B: log in with a wrong passphrase, then the right one, without staying logged in
 const B = await device('B');
-await B.page.getByText('Open my vault from GitHub').click();
-await B.page.locator('input[name=owner]').fill('tester');
 await B.page.locator('input[name=token]').fill(TOKEN);
-await B.page.locator('#jp').fill('wrong passphrase here!!');
-await B.page.getByRole('button', { name: 'Open vault' }).click();
+await B.page.locator('#sp').fill('wrong passphrase here!!');
+await B.page.getByText('More options').click();
+await B.page.locator('input[name=owner]').fill('tester');
+await B.page.locator('#remember').uncheck();
+await B.page.getByRole('button', { name: 'Log in', exact: true }).click();
 await B.page.locator('.toast', { hasText: 'Wrong passphrase' }).waitFor({ timeout: 10000 });
 ok(true, 'wrong passphrase rejected on new device');
-await B.page.locator('#jp').fill(PASS);
-await B.page.getByRole('button', { name: 'Open vault' }).click();
+await B.page.locator('#sp').fill(PASS);
+await B.page.getByRole('button', { name: 'Log in', exact: true }).click();
 await B.page.locator('.topbar').waitFor({ timeout: 15000 });
 await B.page.waitForTimeout(500);
 ok((await B.page.locator('.note-row').count()) === 1, 'device B sees the note from A');
@@ -133,6 +129,7 @@ ok(!zipText.includes('Written on device A') && !zipText.includes('Shared note'),
 await A.page.keyboard.press('Escape');
 
 const C = await device('C');
+await C.page.getByText('More options').click();
 const [chooser] = await Promise.all([C.page.waitForEvent('filechooser'), C.page.getByText('Restore from a backup file').click()]);
 await chooser.setFiles(bkPath);
 await C.page.locator('#rp').fill(PASS);
@@ -142,18 +139,56 @@ await C.page.locator('.topbar').waitFor();
 await C.page.waitForTimeout(400);
 ok((await C.page.locator('.note-row').count()) === 2, 'backup restores all notes on a new device');
 
-// Lock and unlock on A
-await A.page.locator('button[aria-label="Lock"]').click();
+// A remembered device opens without a passphrase; B (not remembered) asks for it
+await A.page.reload();
+await A.page.locator('.topbar').waitFor({ timeout: 10000 });
+await A.page.waitForTimeout(400);
+ok((await A.page.locator('.note-row').count()) === 2, 'remembered device opens straight into the notes after a reload');
+await B.page.reload();
+await B.page.locator('#lp').waitFor({ timeout: 10000 });
+ok(true, 'device that did not stay logged in asks for the passphrase after a reload');
+await B.page.locator('#lp').fill(PASS);
+await B.page.locator('#remember').uncheck();
+await B.page.getByRole('button', { name: 'Log in', exact: true }).click();
+await B.page.locator('.topbar').waitFor();
+
+// Sign-in link: a new device needs only the passphrase
+await A.page.locator('button[aria-label="Settings"]').click();
+await A.page.locator('.set-tabs button', { hasText: 'Security' }).click();
+await A.page.getByRole('button', { name: 'Show sign-in code' }).click();
+await A.page.locator('.qr svg').waitFor();
+ok(true, 'settings shows a sign-in QR code');
+await A.page.locator('.qr').screenshot({ path: SHOTS + '/qr.png' });
+await A.page.screenshot({ path: SHOTS + '/09-signin-code.png' });
+await A.page.keyboard.press('Escape');
+const link = await A.page.evaluate(() => window.__jif.makeSignInLink());
+const D = await device('D');
+await D.page.goto(link);
+await D.page.locator('#kp').waitFor({ timeout: 10000 }).catch(async (e) => { console.log('D shows:', (await D.page.innerText('body')).slice(0, 300)); throw e; });
+ok(!D.page.url().includes('#login='), 'sign-in link is removed from the address bar at once');
+await D.page.locator('#kp').fill('not the passphrase!!');
+await D.page.getByRole('button', { name: 'Log in', exact: true }).click();
+await D.page.locator('.toast', { hasText: 'Wrong passphrase' }).waitFor({ timeout: 10000 });
+await D.page.locator('#kp').fill(PASS);
+await D.page.getByRole('button', { name: 'Log in', exact: true }).click();
+await D.page.locator('.topbar').waitFor({ timeout: 15000 });
+await D.page.waitForTimeout(500);
+ok((await D.page.locator('.note-row').count()) === 2, 'sign-in link + passphrase opens all notes on a new device');
+await D.ctx.close();
+
+// Log out on A, then log in again
+await A.page.locator('button[aria-label="Log out"]').click();
+await A.page.locator('.modal').getByRole('button', { name: 'Log out' }).click();
 await A.page.locator('#lp').waitFor();
-ok((await A.page.evaluate(() => document.body.innerText)).includes('Unlock your vault'), 'lock screen shown, notes hidden');
+ok((await A.page.evaluate(() => document.body.innerText)).includes('Welcome back'), 'log-out shows the log-in screen, notes hidden');
 await A.page.locator('#lp').fill('nope nope nope');
-await A.page.getByRole('button', { name: 'Unlock' }).click();
+await A.page.getByRole('button', { name: 'Log in', exact: true }).click();
 await A.page.locator('.toast', { hasText: 'Wrong passphrase' }).waitFor();
 await A.page.locator('#lp').fill(PASS);
-await A.page.getByRole('button', { name: 'Unlock' }).click();
+await A.page.getByRole('button', { name: 'Log in', exact: true }).click();
 await A.page.locator('.topbar').waitFor();
 await A.page.waitForTimeout(400);
-ok((await A.page.locator('.note-row').count()) === 2, 'unlock restores notes');
+ok((await A.page.locator('.note-row').count()) === 2, 'logging in again restores notes');
 await A.page.screenshot({ path: SHOTS + '/08-after-unlock.png' });
 
 // Second tab is refused
@@ -174,10 +209,10 @@ await A.page.locator('.toast', { hasText: 'Passphrase changed' }).waitFor();
 await A.page.keyboard.press('Escape');
 await sync(A.page);
 await sync(B.page);
-await B.page.evaluate(() => window.__jif.lock());
+await B.page.evaluate(() => window.__jif.logOut());
 await B.page.locator('#lp').waitFor();
 await B.page.locator('#lp').fill('a brand new passphrase 2027');
-await B.page.getByRole('button', { name: 'Unlock' }).click();
+await B.page.getByRole('button', { name: 'Log in', exact: true }).click();
 await B.page.locator('.topbar').waitFor({ timeout: 10000 });
 ok(true, 'device B unlocks with the new passphrase after sync');
 

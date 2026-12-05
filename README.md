@@ -19,12 +19,15 @@ A private, encrypted, Word-style notes workspace that runs in your browser and i
 | Strict Content Security Policy | Only this site's own code can run. No outside scripts, fonts, analytics or trackers. Data can only be sent to `api.github.com`. |
 | Cleaning of pasted content | DOMPurify plus the editor's own allow-list remove anything that is not plain formatting. |
 | Anti-crawler signals | `robots.txt` and `noai` meta tags ask AI crawlers and search engines not to collect the site. They are requests, not locks: the encryption is the real protection. |
-| Auto-lock | The vault locks after a period without activity (default 15 minutes) and wipes keys from memory. |
+| Stay logged in (your devices) | After you log in once, the browser keeps the key in a form this site can use but no code can copy out, so your own devices open straight into your notes. **Log out** makes the device forget it. |
+| Log-in screen (everyone else) | Any other browser sees only a log-in screen. On `<name>.github.io` the notes must come from that same GitHub account, so a visitor cannot use the site with their own account. |
+| Sign-in code | Settings → Security shows a QR code and link for a new device. It carries the GitHub details encrypted with your key, so it only works together with your passphrase. |
+| Auto-lock | Only when "Stay logged in" is off: the notes lock after a period without activity (default 15 minutes). |
 | One tab at a time | Prevents two tabs from overwriting each other. |
 
 **About "quantum-proof":** no system is proven safe against future quantum computers. AES-256 is a symmetric cipher with a 256-bit key, which is the kind of encryption generally treated as resistant to quantum attacks. The vault uses no public-key cryptography for your notes, which is the part quantum computers are expected to break. The HTTPS connection to GitHub is controlled by GitHub and your browser, not by this site.
 
-**What this cannot protect against:** a weak or reused passphrase, malware or a malicious browser extension on your device, someone using your device while the vault is unlocked, or loss of the passphrase (there is no recovery).
+**What this cannot protect against:** a weak or reused passphrase, malware or a malicious browser extension on your device, someone using a device where you stay logged in, or loss of the passphrase (there is no recovery). If you lose a device, delete its GitHub access key on github.com so it can no longer download new notes. Other websites you publish at the same `<name>.github.io` address share this site's browser storage, so only publish code you trust there.
 
 ## Set it up (about 10 minutes)
 
@@ -48,7 +51,11 @@ You need two GitHub repositories:
 
 ### First use
 
-Open the site, choose **Create a new vault**, pick a strong passphrase, then enter your GitHub username, the vault repository name and the token. On other devices choose **Open my vault from GitHub** and use the same details and passphrase.
+1. Open the site. Paste your GitHub access key, choose a passphrase and press **Log in**.
+2. The first time, the repository is empty, so the site asks for the passphrase again and creates your library.
+3. Leave **Stay logged in on this device** ticked on your own devices. From then on the site opens straight into your notes.
+
+**A new phone or computer:** on a device you already use, open **Settings → Security → Show sign-in code**. Scan the code with the new device (or open the link there) and enter your passphrase. You can also log in with an access key and your passphrase.
 
 ## Limits
 

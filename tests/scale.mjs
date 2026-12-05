@@ -1,5 +1,6 @@
 // Scale test: many notes, list speed, search speed, unlock speed, sync of a large first push.
 import { createRequire } from 'node:module';
+import { firstLogin } from './helpers.mjs';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const N = Number(process.env.N || 20000);
 const PASS = 'correct horse battery staple 42';
@@ -12,13 +13,8 @@ const page = await ctx.newPage();
 page.on('pageerror', (e) => console.log('pageerror', e.message));
 page.on('console', (m) => { if (m.text().startsWith('notes ')) console.log(m.text()); });
 await page.goto('http://localhost:4173/');
-await page.getByText('Create a new vault').click();
-await page.locator('#p1').fill(PASS);
-await page.locator('#p2').fill(PASS);
-await page.locator('#ack').check();
-await page.getByRole('button', { name: 'Create my vault' }).click();
-await page.getByText('Skip for now').click();
-await page.locator('.topbar').waitFor();
+await firstLogin(page, { pass: PASS });
+await page.evaluate(() => window.__jif.disconnectGitHub());
 
 const t1 = await page.evaluate(async (N) => {
   const s = window.__jif;
@@ -53,14 +49,19 @@ const scroll = await page.evaluate(async () => {
 console.log(`50 scroll frames through the list: ${scroll.toFixed(0)} ms`);
 await page.screenshot({ path: SHOTS + '/09-scale.png' });
 
-// Lock and unlock (loads and decrypts the whole index)
-await page.evaluate(() => window.__jif.lock());
+// Reopen on a remembered device, then log out and log in (both load and decrypt the whole index)
+await page.evaluate(() => window.__jif.flushNow());
+const tr = Date.now();
+await page.reload();
+await page.locator('.note-row').first().waitFor({ timeout: 60000 });
+console.log(`open on a remembered device with ${N} notes (no passphrase): ${Date.now() - tr} ms`);
+await page.evaluate(() => window.__jif.logOut());
 await page.locator('#lp').waitFor();
 await page.locator('#lp').fill(PASS);
 const tu = Date.now();
-await page.getByRole('button', { name: 'Unlock' }).click();
+await page.getByRole('button', { name: 'Log in', exact: true }).click();
 await page.locator('.note-row').first().waitFor({ timeout: 60000 });
-console.log(`unlock with ${N} notes: ${Date.now() - tu} ms`);
+console.log(`log in with passphrase with ${N} notes: ${Date.now() - tu} ms`);
 const est = await page.evaluate(async () => { const e = await navigator.storage.estimate(); return (e.usage / 1048576).toFixed(1); });
 console.log(`browser storage used: ${est} MB`);
 
